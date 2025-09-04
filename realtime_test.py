@@ -41,6 +41,38 @@ try:
 except Exception:
     kb = None
 
+# --------- 目标/实际位姿坐标轴可视化（User Scene 绘制箭头） ---------
+def _draw_axes_begin(viewer):
+    # 清空上一帧自定义几何体
+    viewer.user_scn.ngeom = 0
+
+
+def _draw_axes(viewer, pos, quat, axis_len=0.08, radius=0.004, colors=None):
+    # colors: [(r,g,b,a) for x,y,z]
+    if colors is None:
+        colors = [
+            (1.0, 0.0, 0.0, 1.0),  # X 红
+            (0.0, 1.0, 0.0, 1.0),  # Y 绿
+            (0.0, 0.0, 1.0, 1.0),  # Z 蓝
+        ]
+    # 旋转矩阵
+    mat9 = np.empty(9, dtype=np.float64)
+    mujoco.mju_quat2Mat(mat9, quat)
+    R = mat9.reshape(3, 3)
+    # 三个轴方向（列向量）
+    axes = [R[:, 0], R[:, 1], R[:, 2]]
+    # 添加三根箭头（使用 mjv_connector(geom, ...)）
+    for i in range(3):
+        if viewer.user_scn.ngeom >= viewer.user_scn.maxgeom:
+            break
+        p0 = np.asarray(pos, dtype=np.float64).reshape(3)
+        p1 = (p0 + axis_len * np.asarray(axes[i], dtype=np.float64)).reshape(3)
+        # 取一个可写的 geom 槽位
+        g = viewer.user_scn.geoms[viewer.user_scn.ngeom]
+        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_ARROW, float(radius), p0, p1)
+        rgba = np.asarray(colors[i], dtype=np.float32)
+        g.rgba[:4] = rgba
+        viewer.user_scn.ngeom += 1
 
 def build_argparser():
     p = argparse.ArgumentParser(description="IK 模型实时测试（键盘控制目标位姿）")
@@ -217,6 +249,20 @@ def main():
                     print(f"latency: {dt_ms:.2f} ms | p_tgt: {p_target} | p_act: {p_act} | pos_err: {pos_err:.4f}", end="\r", flush=True)
                 else:
                     print(f"latency: {dt_ms:.2f} ms | p_tgt: {p_target}", end="\r", flush=True)
+
+            # 画出目标与实际末端坐标轴
+            _draw_axes_begin(viewer)
+            # 目标坐标轴（实心、稍粗）
+            _draw_axes(viewer, p_target, o_target,
+                       axis_len=0.10, radius=0.006,
+                       colors=[(1.0, 0.0, 0.0, 0.9), (0.0, 1.0, 0.0, 0.9), (0.0, 0.0, 1.0, 0.9)])
+            # 实际坐标轴（半透明）
+            if eef_site_id is not None and p_act is not None:
+                o_act = np.empty(4, dtype=np.float64)
+                mujoco.mju_mat2Quat(o_act, mj_data.site_xmat[eef_site_id])
+                _draw_axes(viewer, p_act, o_act,
+                           axis_len=0.10, radius=0.004,
+                           colors=[(1.0, 0.5, 0.5, 0.6), (0.5, 1.0, 0.5, 0.6), (0.5, 0.5, 1.0, 0.6)])
 
             # 同步刷新 viewer（很重要，否则画面不更新/事件不处理）
             viewer.sync()
